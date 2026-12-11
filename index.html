@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shape shifter: a 3D particle practice page</title>
+<meta name="claude:search" content="An interactive 3D web page built with Three.js. About six thousand particles morph between a sphere, a torus knot, a cube and a double helix. Drag to rotate the shape, pick a shape with the buttons. Looks like a particle morphing demo or WebGL playground.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap">
+<style>
+:root{
+  --bg:#e6ebf0; --ink:#14213d; --muted:#4a5a78; --panel:#f6f8fa; --line:#b8c3d2; --focus:#0f8b8d;
+  --p1:#14213d; --p2:#0f8b8d;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#101826; --ink:#e8eef7; --muted:#9fb0c9; --panel:#18233a; --line:#2d3d5c; --focus:#5fd0d2; --p1:#8fb4ff; --p2:#5fd0d2;}
+}
+:root[data-theme="dark"]{--bg:#101826; --ink:#e8eef7; --muted:#9fb0c9; --panel:#18233a; --line:#2d3d5c; --focus:#5fd0d2; --p1:#8fb4ff; --p2:#5fd0d2;}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Bricolage Grotesque",system-ui,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#stage:active{cursor:grabbing}
+main{position:relative;z-index:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,5vw,56px);pointer-events:none}
+h1{margin:0 0 12px;font-size:clamp(2.6rem,9vw,6.5rem);line-height:.95;font-weight:700;letter-spacing:-.03em;max-width:10ch}
+p{margin:0 0 24px;max-width:44ch;color:var(--muted);font-size:clamp(1rem,2.4vw,1.15rem);line-height:1.5}
+.shapes{display:flex;flex-wrap:wrap;gap:8px;pointer-events:auto}
+button{font:inherit;font-weight:700;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:10px 20px;cursor:pointer;transition:background .2s,color .2s}
+button:hover{border-color:var(--ink)}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+noscript{position:fixed;top:16px;left:16px}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="Interactive 3D particle shape. Drag to rotate."></canvas>
+<main>
+  <h1>Shape shifter</h1>
+  <p>Six thousand points in one buffer. Drag to turn the shape, or pick a new one and watch the points flow into place.</p>
+  <div class="shapes" role="group" aria-label="Choose a shape">
+    <button data-shape="sphere" aria-pressed="true">Sphere</button>
+    <button data-shape="knot" aria-pressed="false">Knot</button>
+    <button data-shape="cube" aria-pressed="false">Cube</button>
+    <button data-shape="helix" aria-pressed="false">Helix</button>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+  var N = 6000;
+  var canvas = document.getElementById('stage');
+  var renderer = new THREE.WebGLRenderer({canvas:canvas, antialias:true, alpha:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera.position.z = 7;
+
+  // --- target shapes (each is a Float32Array of N*3) ---
+  function rnd(a){ return (Math.random()-.5)*a; }
+  var makers = {
+    sphere: function(i, o){
+      var k = i + .5, phi = Math.acos(1 - 2*k/N), th = Math.PI*(1+Math.sqrt(5))*k, r = 1.9;
+      o[0]=r*Math.cos(th)*Math.sin(phi); o[1]=r*Math.cos(phi); o[2]=r*Math.sin(th)*Math.sin(phi);
+    },
+    knot: function(i, o){
+      var t = i/N*Math.PI*2, r = Math.cos(3*t)+2, s = .75;
+      o[0]=s*r*Math.cos(2*t)+rnd(.35); o[1]=s*r*Math.sin(2*t)+rnd(.35); o[2]=-s*Math.sin(3*t)*1.6+rnd(.35);
+    },
+    cube: function(i, o){
+      var f = Math.floor(Math.random()*6), a = rnd(2)*1.5, b = rnd(2)*1.5, s = (f%2?1:-1)*1.5, ax = f>>1;
+      o[ax]=s; o[(ax+1)%3]=a; o[(ax+2)%3]=b;
+    },
+    helix: function(i, o){
+      var t = i/N*Math.PI*6, strand = i%2 ? Math.PI : 0;
+      o[0]=1.3*Math.cos(t+strand)+rnd(.12); o[1]=(i/N-.5)*5.2; o[2]=1.3*Math.sin(t+strand)+rnd(.12);
+    }
+  };
+  var targets = {}, tmp = [0,0,0];
+  Object.keys(makers).forEach(function(name){
+    var arr = new Float32Array(N*3);
+    for(var i=0;i<N;i++){ makers[name](i,tmp); arr[i*3]=tmp[0]; arr[i*3+1]=tmp[1]; arr[i*3+2]=tmp[2]; }
+    targets[name] = arr;
+  });
+
+  // --- points ---
+  var pos = new Float32Array(targets.sphere), col = new Float32Array(N*3), mix = new Float32Array(N), speed = new Float32Array(N);
+  for(var i=0;i<N;i++){ mix[i]=Math.random(); speed[i]=.025+Math.random()*.06; }
+  var geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col,3));
+
+  // soft round sprite so points are circles, not squares
+  var c = document.createElement('canvas'); c.width=c.height=64;
+  var g = c.getContext('2d'), grad = g.createRadialGradient(32,32,0,32,32,32);
+  grad.addColorStop(0,'rgba(255,255,255,1)'); grad.addColorStop(.6,'rgba(255,255,255,.9)'); grad.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle = grad; g.fillRect(0,0,64,64);
+  var mat = new THREE.PointsMaterial({size:.07, map:new THREE.CanvasTexture(c), vertexColors:true, transparent:true, depthWrite:false, sizeAttenuation:true});
+  var points = new THREE.Points(geo, mat);
+  var group = new THREE.Group(); group.add(points); scene.add(group);
+
+  // colors follow the page theme
+  function cssColor(name){ return new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim()); }
+  function applyTheme(){
+    var a = cssColor('--p1'), b = cssColor('--p2');
+    for(var i=0;i<N;i++){ var m = mix[i]; col[i*3]=a.r+(b.r-a.r)*m; col[i*3+1]=a.g+(b.g-a.g)*m; col[i*3+2]=a.b+(b.b-a.b)*m; }
+    geo.attributes.color.needsUpdate = true;
+  }
+  applyTheme();
+  if(window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+  // --- interaction: drag to rotate, with inertia ---
+  var rotX = .3, rotY = 0, velX = 0, velY = .004, dragging = false, lx = 0, ly = 0;
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(reduce) velY = 0;
+  canvas.addEventListener('pointerdown', function(e){ dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', function(e){
+    if(!dragging) return;
+    velY = (e.clientX-lx)*.006; velX = (e.clientY-ly)*.006; lx = e.clientX; ly = e.clientY;
+    rotY += velY; rotX += velX;
+  });
+  function release(){ dragging = false; }
+  canvas.addEventListener('pointerup', release); canvas.addEventListener('pointercancel', release);
+
+  // --- shape buttons ---
+  var current = targets.sphere, buttons = document.querySelectorAll('button[data-shape]');
+  buttons.forEach(function(btn){
+    btn.addEventListener('click', function(){
+      current = targets[btn.dataset.shape];
+      buttons.forEach(function(b){ b.setAttribute('aria-pressed', b===btn ? 'true':'false'); });
+      if(reduce){ pos.set(current); geo.attributes.position.needsUpdate = true; }
+    });
+  });
+
+  // --- layout: shift the shape up and right on wide screens so text has room ---
+  function resize(){
+    var w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w/h;
+    var wide = w > 760;
+    camera.setViewOffset(w, h, wide ? -w*.14 : 0, wide ? 0 : h*.12, w, h);
+    camera.position.z = wide ? 7 : 9.5;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize); resize();
+
+  // --- loop ---
+  function frame(){
+    if(!dragging){ rotY += velY; rotX += velX; velX *= .95; if(!reduce) velY += (.004 - velY)*.02; else velY *= .9; }
+    group.rotation.set(rotX, rotY, 0);
+    if(!reduce){
+      for(var i=0;i<N;i++){
+        var k = i*3, s = speed[i];
+        pos[k]   += (current[k]   - pos[k])   * s;
+        pos[k+1] += (current[k+1] - pos[k+1]) * s;
+        pos[k+2] += (current[k+2] - pos[k+2]) * s;
+      }
+      geo.attributes.position.needsUpdate = true;
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  frame();
+})();
+</script>
+<noscript>This page needs JavaScript to draw the 3D shape.</noscript>
+</body>
+</html>
